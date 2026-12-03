@@ -194,6 +194,7 @@ find_hive_image:
     expire_in: 1 day
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 find_haf_image:
   extends: .find_haf_image
@@ -343,6 +344,7 @@ verify_poetry_lock_sanity:
     PYPROJECT_DIR: "$CI_PROJECT_DIR/tests/integration/hafah-local-tools"
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 verify_poetry_lock_stability:
   extends: .verify_poetry_lock_stability_template
@@ -351,6 +353,7 @@ verify_poetry_lock_stability:
     PYPROJECT_DIR: "$CI_PROJECT_DIR/tests/integration/hafah-local-tools"
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 # =============================================================================
 # Maintenance Jobs (triggered by upstream repos)
@@ -389,6 +392,7 @@ update_poetry_lock_from_trigger:
              origin "$BRANCH"
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 # =============================================================================
 # Data Preparation Jobs (use pre-built images from registry)
@@ -415,6 +419,7 @@ prepare_hived_data:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 extract-swagger-json:
   extends: .filter_out_swagger_json
@@ -423,6 +428,7 @@ extract-swagger-json:
     INPUT_SQL_SWAGGER_FILE: "${CI_PROJECT_DIR}/endpoints/endpoint_schema.sql"
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 generate-wax-spec:
   extends: .generate_swagger_package
@@ -440,6 +446,7 @@ generate-wax-spec:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 prepare_haf_data:
   extends: .haf_app_prepare_data_with_find
@@ -460,6 +467,7 @@ prepare_haf_data:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 .prepare_hafah_image:
   extends: .docker_image_builder_job_template
@@ -497,6 +505,7 @@ prepare_haf_data:
 
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 prepare_postgrest_hafah_image:
   extends: .prepare_hafah_image
@@ -605,6 +614,7 @@ prepare_postgrest_hafah_image:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 postgrest_pattern_tests:
   extends: .pattern_tests
@@ -764,6 +774,7 @@ new_style_postgrest_pattern_tests:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 postgrest_comparison_tests:
   extends: .comparison_tests
@@ -823,6 +834,7 @@ postgrest_comparison_tests:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 postgrest_block_api_benchmark_tests:
   extends: .benchmark_tests
@@ -880,6 +892,7 @@ postgrest_rest_benchmark_tests:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 cleanup_hive_cache_manual:
   extends: .cleanup_cache_manual_template
@@ -890,6 +903,7 @@ cleanup_hive_cache_manual:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 cleanup_haf_cache_manual:
   extends: .cleanup_cache_manual_template
@@ -900,6 +914,7 @@ cleanup_haf_cache_manual:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 # Publish to registry.hive.blog on protected tags only
 # Uses pull/retag/push pattern - no rebuild
@@ -946,6 +961,7 @@ extract_testnet_binaries:
     expire_in: 1 day
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 .haf-instance-with-nfs-fallback:
   name: ${HAF_IMAGE_NAME}
@@ -1090,6 +1106,7 @@ extract_testnet_binaries:
     -m $PYTEST_MARK
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 hafah_pytest_rest_api_pattern_tests:
   extends: .tavern_test_variables
@@ -1207,6 +1224,7 @@ hafah_pytest_rest_api_pattern_tests:
   - public-runner-docker
   - data-cache-storage
   - fast
+  - $RUNNER_TRUST
 
 hafah_pytest_fuctional_tests_part1:
   extends: .hafah_pytest_fuctional_tests_base
@@ -1240,6 +1258,7 @@ deploy-wax-spec-dev-package:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 deploy-wax-spec-production-public-npm:
   extends: .registry_npmjs_org_deploy_package_template
@@ -1264,3 +1283,4 @@ deploy-wax-spec-production-public-npm:
     artifacts: true
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
