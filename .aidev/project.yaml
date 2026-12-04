@@ -2190,5 +2190,56 @@ performance:
         - backend/rest/account_history/excluding_accounts.sql
         - backend/rest/account_history/by_operations.sql
 
+# The images CI builds (scripts/ci-helpers/build_instance.sh), published by AIDEV as
+# <repository>:<short-sha> on every promote to branches.integration, in CI's
+# repositories. CI keeps its jobs, and its :latest and release tags, for now.
+#
+# Each image is rebuilt only when a promote changes one of its `inputs` (the paths its
+# Dockerfile COPY/ADDs; `*` also crosses `/`); otherwise the previous digest is
+# re-tagged. So no arg carries the commit: the hafah image gets it through
+# `stamp_env`, which scripts/install_app.sh stores as the version /version reports.
+# CI's GIT_*, BUILD_TIME and API_VERSION args (git describe) have no equivalent here:
+# their labels stay empty and the OpenAPI version is the Dockerfile's 0.0.0-dev.
+publish:
+  images:
+    - name: hafah
+      repository: registry.gitlab.syncad.com/hive/hafah
+      dockerfile: Dockerfile
+      context: .
+      target: instance
+      args:
+        HTTP_PORT: "6543"
+        POSTGRES_URL: "postgresql://hafah_user@haf:5432/haf_block_log"
+      # The version-injection stage copies the whole tree but keeps only endpoints/.
+      # scripts/ is ADDed whole; ci-helpers/ and claude/ are never run in the image,
+      # so its scripts are listed one by one.
+      inputs:
+        - Dockerfile
+        - db
+        - backend
+        - endpoints
+        - scripts/common.sh
+        - scripts/generate_version_sql.bash
+        - scripts/install_app.sh
+        - scripts/openapi_rewrite.sh
+        - scripts/run_hafah_postgrest.sh
+        - scripts/uninstall_app.sh
+        - scripts/wait_for_setup_completed.sh
+        - docker/docker_entrypoint.sh
+      stamp_env: {HAFAH_GIT_HASH: "${AIDEV_COMMIT_SHA}"}
+    - name: postgrest-rewriter
+      repository: registry.gitlab.syncad.com/hive/hafah/postgrest-rewriter
+      dockerfile: Dockerfile.rewriter
+      context: .
+      inputs:
+        - Dockerfile.rewriter
+        - docker/hafah_rest_nginx.conf.template
+        - docker/rewriter_entrypoint.sh
+        - endpoints/rewrite_rules.conf
+        - endpoints/rpc_arguments.lua
+  channels:
+    integration: integration
+  credentials: hive-registry
+
 # Capability grants for target-side code. Empty until this project needs one.
 capabilities: []

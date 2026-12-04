@@ -201,7 +201,19 @@ psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -f "$SCRIPTPATH/../backend/rest/acco
 # SECTION 10: JSON-RPC Dispatcher
 # ===================================================================================
 psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -f "$SCRIPTPATH/../endpoints/dispatcher.sql"
-psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -f "$SCRIPTPATH/set_version_in_sql.pgsql"
+# The commit /version reports: HAFAH_GIT_HASH (an AIDEV-published image carries it in
+# its config), else set_version_in_sql.pgsql where the build generated it
+# (generate_version_sql.bash), else db/hafah_app.sql's 'unspecified' row.
+if [[ -n "${HAFAH_GIT_HASH:-}" ]]; then
+  psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -v git_hash="$HAFAH_GIT_HASH" <<'SQL'
+TRUNCATE TABLE hafah_backend.version;
+INSERT INTO hafah_backend.version(git_hash) VALUES (:'git_hash');
+SQL
+elif [[ -f "$SCRIPTPATH/set_version_in_sql.pgsql" ]]; then
+  psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -f "$SCRIPTPATH/set_version_in_sql.pgsql"
+else
+  echo "No HAFAH_GIT_HASH and no set_version_in_sql.pgsql: the installed version stays unspecified."
+fi
 
 # ===================================================================================
 # SECTION 11: REST Endpoints
