@@ -25,13 +25,15 @@
 #                     the clone, by .aidev/hafah_tavern.py; one junit case per test
 #   - rewriter        the rewriter tests (tests/rewriter) through the rewriter image's
 #                     OpenResty and configuration (.aidev/hafah_rewriter.py) in front of
-#                     PostgREST over the clone, by
-#                     .aidev/hafah_rewriter_tests.py; one junit case per test
+#                     PostgREST over the clone, then its connections to PostgREST
+#                     (.aidev/hafah_rewriter_upstream.py: kept alive under a burst, a
+#                     recreated PostgREST followed), by .aidev/hafah_rewriter_tests.py;
+#                     one junit case per test
 #
 # install, reinstall, install-lock, api-smoke, tavern and rewriter need the shared HAF (sandbox.external haf,
 # provider haf/haf); the clone is dropped when the script exits, pass or fail.
 # Reports go to test-results/<suite>/: junit.xml (one case per step) plus
-# api-smoke.xml, tavern.xml and rewriter.xml.
+# api-smoke.xml, tavern.xml, rewriter.xml and rewriter-upstream.xml.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 
