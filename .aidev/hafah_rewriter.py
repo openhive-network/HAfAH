@@ -6,8 +6,10 @@ docker/hafah_rest_nginx.conf.template as nginx.conf, with docker/rewriter_entryp
 `${REWRITE_LOG}` substitution for REWRITE_LOG=on and `${RESOLVER}` one for its default, and
 endpoints/rewrite_rules.conf and endpoints/rpc_arguments.lua beside it - in a scratch prefix,
 and changes only where it listens and what it forwards to: the checks run unprivileged, beside a
-PostgREST on a free loopback port rather than `hafah-postgrest:3000`. That upstream is an IP
-address, which nginx forwards to without asking the resolver, so the resolver is never queried.
+PostgREST on a free loopback port rather than `hafah-postgrest:3000`. An upstream written as an
+IP address is forwarded to without asking the resolver; one written as a name is resolved
+through `resolver` (an `address[:port]` of a DNS server), as the image resolves
+`hafah-postgrest` through `${RESOLVER}`.
 """
 import contextlib
 import os
@@ -17,6 +19,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Iterator
+from urllib.parse import urlsplit
 
 from postgrest import free_port
 
@@ -28,7 +31,7 @@ _TEMPLATE = os.path.join(_ROOT, "docker", "hafah_rest_nginx.conf.template")
 _CONF_FILES = ("rewrite_rules.conf", "rpc_arguments.lua")
 _REWRITE_LOG = "rewrite_log on;"
 _RESOLVER = "127.0.0.11"
-_UPSTREAM = "http://hafah-postgrest:3000"
+_UPSTREAM = 'postgrest = { host = "hafah-postgrest", port = 3000 }'
 
 
 def _replace_once(text: str, old: str, new: str) -> str:
@@ -37,14 +40,17 @@ def _replace_once(text: str, old: str, new: str) -> str:
     return text.replace(old, new)
 
 
-def _config(upstream: str, port: int, health_port: int) -> str:
+def _config(upstream: str, resolver: str, port: int, health_port: int) -> str:
+    target = urlsplit(upstream)
+    if target.scheme != "http" or not target.hostname or not target.port:
+        raise ValueError(f"upstream {upstream!r} is not http://HOST:PORT")
     with open(_TEMPLATE) as template:
         text = template.read()
     # As the entrypoint's sed does: every occurrence, the template's comment naming it too.
-    text = text.replace("${REWRITE_LOG}", _REWRITE_LOG).replace("${RESOLVER}", _RESOLVER)
-    text = _replace_once(text, "listen 0.0.0.0:80 default_server;", f"listen 127.0.0.1:{port} default_server;")
+    text = text.replace("${REWRITE_LOG}", _REWRITE_LOG).replace("${RESOLVER}", resolver)
+    text = _replace_once(text, "listen 0.0.0.0:80 ", f"listen 127.0.0.1:{port} ")
     text = _replace_once(text, "listen 0.0.0.0:81;", f"listen 127.0.0.1:{health_port};")
-    return _replace_once(text, f"set $postgrest_upstream {_UPSTREAM};", f"set $postgrest_upstream {upstream};")
+    return _replace_once(text, _UPSTREAM, f'postgrest = {{ host = "{target.hostname}", port = {target.port} }}')
 
 
 def _listening(port: int) -> bool:
@@ -54,12 +60,13 @@ def _listening(port: int) -> bool:
 
 
 @contextlib.contextmanager
-def serving(upstream: str, log_path: str) -> Iterator[str]:
+def serving(upstream: str, log_path: str, resolver: str = _RESOLVER) -> Iterator[str]:
     """Run the rewriter in front of the PostgREST at `upstream` for the block; yield its base URL.
 
-    Its output, with rewrite logging on, goes to log_path. Raises ValueError when the template
-    no longer has the lines this adapts, RuntimeError when OpenResty rejects the configuration,
-    exits, or does not listen within STARTUP_TIMEOUT_S.
+    `upstream` is http://HOST:PORT; a HOST that is a name is resolved through `resolver`. Its
+    output, with rewrite logging on, goes to log_path. Raises ValueError when the template no
+    longer has the lines this adapts or `upstream` is not that form, RuntimeError when OpenResty
+    rejects the configuration, exits, or does not listen within STARTUP_TIMEOUT_S.
     """
     prefix = tempfile.mkdtemp(prefix="hafah-rewriter-")
     try:
@@ -68,7 +75,7 @@ def serving(upstream: str, log_path: str) -> Iterator[str]:
         port, health_port = free_port(), free_port()
         conf = os.path.join(prefix, "conf", "nginx.conf")
         with open(conf, "w") as out:
-            out.write(_config(upstream, port, health_port))
+            out.write(_config(upstream, resolver, port, health_port))
         for name in _CONF_FILES:
             shutil.copy(os.path.join(_ROOT, "endpoints", name), os.path.join(prefix, "conf", name))
         command = [OPENRESTY, "-p", prefix, "-c", conf, "-e", "stderr", "-g", "daemon off;"]

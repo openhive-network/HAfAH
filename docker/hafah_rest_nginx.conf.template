@@ -11,11 +11,6 @@ events {
 
 http {
     access_log /dev/stdout;
-    # ${RESOLVER} will be replaced by the docker entrypoint script (default 127.0.0.11,
-    # Docker's embedded DNS). The upstream is a variable below, so nginx resolves it per
-    # request through this resolver rather than once at start: a recreated PostgREST is
-    # found at its new address without restarting or reloading the rewriter.
-    resolver ${RESOLVER} valid=10s;
     # Initialize Lua and load functions here
     init_by_lua_block {
         rpc_form = require "hive.rpc_form"
@@ -54,14 +49,107 @@ http {
                 return "{}"
             end
         end
+
+        -- The PostgREST the upstream `postgrest` forwards to. Its name is resolved in the
+        -- access phase (the balancer phase cannot do network I/O) through ${RESOLVER}, which
+        -- the docker entrypoint script replaces (default 127.0.0.11, Docker's embedded DNS),
+        -- and each worker keeps the answer for RESOLVE_TTL seconds: a recreated PostgREST is
+        -- found at its new address without restarting or reloading the rewriter, while the
+        -- connections to it stay in the keepalive pool rather than one per request. A host
+        -- written as an address is forwarded to as it is.
+        postgrest = { host = "hafah-postgrest", port = 3000 }
+        do
+            local dns = require "resty.dns.resolver"
+            local balancer = require "ngx.balancer"
+            local RESOLVE_TTL, RESOLVE_RETRY = 10, 1
+            -- Below the idle timeout of PostgREST's HTTP server (warp, 30 s), so nginx never
+            -- reuses a connection PostgREST is closing.
+            local KEEPALIVE_IDLE, KEEPALIVE_REQUESTS = 10, 1000
+
+            local nameservers = {}
+            for server in ("${RESOLVER}"):gmatch("%S+") do
+                local address, port = server:match("^([%d.]+):(%d+)$")
+                table.insert(nameservers, address and { address, tonumber(port) } or server)
+            end
+
+            local peers, expires, turn = nil, 0, 0
+            if postgrest.host:match("^[%d.]+$") or postgrest.host:find(":", 1, true) then
+                peers, expires = { postgrest.host }, math.huge
+            end
+
+            local function lookup()
+                local resolver, err = dns:new{ nameservers = nameservers, retrans = 2, timeout = 1000 }
+                if not resolver then
+                    return nil, err
+                end
+                local answers, qerr = resolver:query(postgrest.host, { qtype = resolver.TYPE_A })
+                if not answers then
+                    return nil, qerr
+                end
+                if answers.errcode then
+                    return nil, answers.errstr
+                end
+                local found = {}
+                for _, answer in ipairs(answers) do
+                    if answer.address then
+                        table.insert(found, answer.address)
+                    end
+                end
+                if #found == 0 then
+                    return nil, "no A record"
+                end
+                return found
+            end
+
+            -- Access phase: the addresses `postgrest.host` has now. When the lookup fails the
+            -- last answer stays in use and the lookup is retried after RESOLVE_RETRY seconds;
+            -- with no answer yet the request fails with 502, as nginx's resolver fails it.
+            function postgrest.resolve()
+                if ngx.now() >= expires then
+                    local found, err = lookup()
+                    if found then
+                        peers, expires = found, ngx.now() + RESOLVE_TTL
+                    else
+                        expires = ngx.now() + RESOLVE_RETRY
+                        if peers then
+                            ngx.log(ngx.WARN, "could not resolve ", postgrest.host, " (", err,
+                                    "), still forwarding to ", peers[1])
+                        else
+                            ngx.log(ngx.ERR, postgrest.host, " could not be resolved (", err, ")")
+                        end
+                    end
+                end
+                if not peers then
+                    return ngx.exit(ngx.HTTP_BAD_GATEWAY)
+                end
+            end
+
+            -- Balancer phase: the next of those addresses, its connection from the pool.
+            function postgrest.balance()
+                turn = turn % #peers + 1
+                local ok, err = balancer.set_current_peer(peers[turn], postgrest.port)
+                if not ok then
+                    ngx.log(ngx.ERR, "cannot forward to ", peers[turn], ":", postgrest.port, ": ", err)
+                    return ngx.exit(ngx.HTTP_INTERNAL_SERVER_ERROR)
+                end
+                balancer.enable_keepalive(KEEPALIVE_IDLE, KEEPALIVE_REQUESTS)
+            end
+        end
+    }
+
+    upstream postgrest {
+        # Never connected to: postgrest.balance() picks the peer of every request.
+        server 0.0.0.1;
+        balancer_by_lua_block { postgrest.balance() }
+        # Idle connections each worker keeps open to PostgREST.
+        balancer_keepalive 32;
     }
 
     server {
-        listen 0.0.0.0:80 default_server;
+        # nginx's default backlog (511) overflows under bursts the namespace's somaxconn
+        # (4096 in Docker) would queue.
+        listen 0.0.0.0:80 default_server backlog=4096;
         server_name _;
-        # Set at server level: the 'rewrite ... break' rules in the location stop any later
-        # 'set' there from running. No URI part, so nginx passes the rewritten URI and args.
-        set $postgrest_upstream http://hafah-postgrest:3000;
 
         location / {
             # Set the path_filters variable
@@ -98,7 +186,9 @@ http {
             rewrite_by_lua_block { rpc_form.forward(rpc_arguments) }
             header_filter_by_lua_block { rpc_form.restore_head() }
 
-            proxy_pass  $postgrest_upstream;  # my PostREST is  here!
+            access_by_lua_block { postgrest.resolve() }
+            # No URI part, so nginx passes the rewritten URI and args.
+            proxy_pass  http://postgrest;  # my PostREST is  here!
 
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
