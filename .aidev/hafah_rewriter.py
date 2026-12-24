@@ -42,7 +42,9 @@ def _replace_once(text: str, old: str, new: str) -> str:
 
 def _config(upstream: str, resolver: str, port: int, health_port: int) -> str:
     target = urlsplit(upstream)
-    if target.scheme != "http" or not target.hostname or not target.port:
+    # Not target.hostname, which strips an IPv6 address's brackets and cannot read a bare one.
+    host, _, upstream_port = target.netloc.rpartition(":")
+    if target.scheme != "http" or not host or not upstream_port.isdecimal():
         raise ValueError(f"upstream {upstream!r} is not http://HOST:PORT")
     with open(_TEMPLATE) as template:
         text = template.read()
@@ -50,7 +52,7 @@ def _config(upstream: str, resolver: str, port: int, health_port: int) -> str:
     text = text.replace("${REWRITE_LOG}", _REWRITE_LOG).replace("${RESOLVER}", resolver)
     text = _replace_once(text, "listen 0.0.0.0:80 ", f"listen 127.0.0.1:{port} ")
     text = _replace_once(text, "listen 0.0.0.0:81;", f"listen 127.0.0.1:{health_port};")
-    return _replace_once(text, _UPSTREAM, f'postgrest = {{ host = "{target.hostname}", port = {target.port} }}')
+    return _replace_once(text, _UPSTREAM, f'postgrest = {{ host = "{host}", port = {upstream_port} }}')
 
 
 def _listening(port: int) -> bool:
@@ -63,8 +65,9 @@ def _listening(port: int) -> bool:
 def serving(upstream: str, log_path: str, resolver: str = _RESOLVER) -> Iterator[str]:
     """Run the rewriter in front of the PostgREST at `upstream` for the block; yield its base URL.
 
-    `upstream` is http://HOST:PORT; a HOST that is a name is resolved through `resolver`. Its
-    output, with rewrite logging on, goes to log_path. Raises ValueError when the template no
+    `upstream` is http://HOST:PORT; a HOST that is a name is resolved through `resolver`, and
+    HOST reaches the template as written, so an IPv6 address may be bare or in brackets. The
+    rewriter's output, with rewrite logging on, goes to log_path. Raises ValueError when the template no
     longer has the lines this adapts or `upstream` is not that form, RuntimeError when OpenResty
     rejects the configuration, exits, or does not listen within STARTUP_TIMEOUT_S.
     """

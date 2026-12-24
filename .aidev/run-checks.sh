@@ -27,7 +27,8 @@
 #                     OpenResty and configuration (.aidev/hafah_rewriter.py) in front of
 #                     PostgREST over the clone, then its connections to PostgREST
 #                     (.aidev/hafah_rewriter_upstream.py: kept alive under a burst, a
-#                     recreated PostgREST followed), by .aidev/hafah_rewriter_tests.py;
+#                     recreated PostgREST followed, one on IPv6 reached), by
+#                     .aidev/hafah_rewriter_tests.py;
 #                     one junit case per test
 #
 # install, reinstall, install-lock, api-smoke, tavern and rewriter need the shared HAF (sandbox.external haf,

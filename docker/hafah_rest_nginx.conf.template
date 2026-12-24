@@ -55,8 +55,9 @@ http {
         -- the docker entrypoint script replaces (default 127.0.0.11, Docker's embedded DNS),
         -- and each worker keeps the answer for RESOLVE_TTL seconds: a recreated PostgREST is
         -- found at its new address without restarting or reloading the rewriter, while the
-        -- connections to it stay in the keepalive pool rather than one per request. A host
-        -- written as an address is forwarded to as it is.
+        -- connections to it stay in the keepalive pool rather than one per request. Its AAAA
+        -- records are used only when it has no A record. A host written as an address (an IPv6
+        -- one bare or in brackets) is forwarded to without a lookup.
         postgrest = { host = "hafah-postgrest", port = 3000 }
         do
             local dns = require "resty.dns.resolver"
@@ -72,19 +73,26 @@ http {
                 table.insert(nameservers, address and { address, tonumber(port) } or server)
             end
 
-            local peers, expires, turn = nil, 0, 0
-            if postgrest.host:match("^[%d.]+$") or postgrest.host:find(":", 1, true) then
-                peers, expires = { postgrest.host }, math.huge
+            -- set_current_peer takes an IPv6 address only in brackets: it reads a bare one's
+            -- last groups as a port and fails with `invalid port`.
+            local function peer_address(address)
+                if address:find(":", 1, true) and address:sub(1, 1) ~= "[" then
+                    return "[" .. address .. "]"
+                end
+                return address
             end
 
-            local function lookup()
-                local resolver, err = dns:new{ nameservers = nameservers, retrans = 2, timeout = 1000 }
-                if not resolver then
-                    return nil, err
-                end
-                local answers, qerr = resolver:query(postgrest.host, { qtype = resolver.TYPE_A })
+            local peers, expires, turn = nil, 0, 0
+            if postgrest.host:match("^[%d.]+$") or postgrest.host:find(":", 1, true) then
+                peers, expires = { peer_address(postgrest.host) }, math.huge
+            end
+
+            -- The addresses in `postgrest.host`'s records of type `qtype`, none when it has no
+            -- such record; nil and the error when the query fails.
+            local function query(resolver, qtype)
+                local answers, err = resolver:query(postgrest.host, { qtype = qtype })
                 if not answers then
-                    return nil, qerr
+                    return nil, err
                 end
                 if answers.errcode then
                     return nil, answers.errstr
@@ -92,13 +100,27 @@ http {
                 local found = {}
                 for _, answer in ipairs(answers) do
                     if answer.address then
-                        table.insert(found, answer.address)
+                        table.insert(found, peer_address(answer.address))
                     end
                 end
-                if #found == 0 then
-                    return nil, "no A record"
-                end
                 return found
+            end
+
+            local function lookup()
+                local resolver, err = dns:new{ nameservers = nameservers, retrans = 2, timeout = 1000 }
+                if not resolver then
+                    return nil, err
+                end
+                for _, qtype in ipairs({ resolver.TYPE_A, resolver.TYPE_AAAA }) do
+                    local found, qerr = query(resolver, qtype)
+                    if not found then
+                        return nil, qerr
+                    end
+                    if #found > 0 then
+                        return found
+                    end
+                end
+                return nil, "no A or AAAA record"
             end
 
             -- Access phase: the addresses `postgrest.host` has now. When the lookup fails the
